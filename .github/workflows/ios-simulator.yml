@@ -17,6 +17,10 @@ on:
         description: "Check safe-area layout on a Dynamic Island simulator"
         type: boolean
         default: false
+      intel_device_builder:
+        description: "Cross-compile the device IPA on a standard Intel Mac when the arm64 runner pool is busy"
+        type: boolean
+        default: false
 permissions:
   contents: read
   actions: read
@@ -24,7 +28,7 @@ jobs:
   simulator:
     # Godot 4.7 ships x86_64 simulator objects and a separate arm64 device library.
     name: ${{ inputs.target == 'iphone' && 'Physical iPhone package' || 'iPhone simulator proof' }}
-    runs-on: ${{ inputs.target == 'iphone' && 'macos-15' || 'macos-15-intel' }}
+    runs-on: ${{ inputs.target == 'iphone' && !inputs.intel_device_builder && 'macos-15' || 'macos-15-intel' }}
     env:
       APPLE_BUILD_TARGET: ${{ inputs.target || 'simulator' }}
       NOTCHED_LAYOUT: ${{ inputs.notched_layout && '1' || '0' }}
