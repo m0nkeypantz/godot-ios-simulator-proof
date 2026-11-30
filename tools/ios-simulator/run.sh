@@ -35,7 +35,7 @@ echo "Building the simulator app" >&3
 # The 4.7 XCFramework metadata also lists arm64 for Simulator, but its actual library is x86_64.
 sim_arch=$(uname -m)
 sim_lib=$(find "$build/xcode" -path '*simulator/libgodot.a' -type f -print)
-xcrun lipo -verify_arch "$sim_arch" "$sim_lib"
+xcrun lipo "$sim_lib" -verify_arch "$sim_arch"
 xcrun simctl list devices available -j > devices.json
 python3 - "$(xcrun --sdk iphonesimulator --show-sdk-version)" <<'PY' > device-choice
 import json, re, sys
