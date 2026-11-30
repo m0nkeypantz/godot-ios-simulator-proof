@@ -68,13 +68,19 @@ cleanup() {
   xcrun simctl delete "$udid" || true
 }
 trap cleanup EXIT
-xcrun simctl bootstatus "$udid" -b
+xcrun simctl boot "$udid"
+# Xcode can hide Intel simulated phones from the generated scheme's destination list.
+# Cross-build for the simulator SDK, then address the fresh device directly with simctl.
 xcodebuild -project xcode/Game.xcodeproj -scheme Game -configuration Debug -sdk iphonesimulator \
-  -destination "id=$udid" -derivedDataPath "$build/derived" ARCHS="$sim_arch" VALID_ARCHS="$sim_arch" \
-  ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM= build
+  -destination 'generic/platform=iOS Simulator' -derivedDataPath "$build/derived" \
+  ARCHS="$sim_arch" VALID_ARCHS="$sim_arch" ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM= build
 app="$build/derived/Build/Products/Debug-iphonesimulator/Game.app"
 bundle=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
 test -n "$bundle"
+cmp "$input/Game.pck" "$app/Game.pck"
+ditto -c -k --keepParent "$app" "$proof/Game-simulator.app.zip"
+echo "Compiled the simulator app and verified the embedded game pack" >&3
+xcrun simctl bootstatus "$udid" -b
 xcrun simctl install "$udid" "$app"
 data=$(xcrun simctl get_app_container "$udid" "$bundle" data)
 python3 "$input/fixture_server.py" --ios >"$proof/fixture.log" 2>&1 &
@@ -95,7 +101,10 @@ kill -INT "$recorder_pid"
 wait "$recorder_pid" || true
 recorder_pid=''
 test -s "$proof/gameplay.mp4"
-test -n "$report"
+if [[ -z "$report" ]]; then
+  xcrun simctl spawn "$udid" log show --last 3m --predicate 'process == "Game"' >"$proof/simulator-game.log" || true
+  exit 1
+fi
 cp -R "$(dirname "$report")" "$proof/game"
 python3 - "$proof/game/result.json" <<'PY'
 import json, sys
@@ -111,5 +120,4 @@ with open(target, 'w') as f:
     json.dump({'device': model, 'runtime': runtime,
                'xcode': subprocess.check_output(['xcodebuild', '-version'], text=True).strip()}, f, indent=2)
 PY
-ditto -c -k --keepParent "$app" "$proof/Game-simulator.app.zip"
 echo "Simulator gameplay checks passed" >&3
