@@ -1,0 +1,43 @@
+name: iOS simulator proof
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  simulator:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Retrieve the encrypted test input
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE_KEY: ${{ secrets.SIMULATOR_BUNDLE_KEY }}
+        run: |
+          set -euo pipefail
+          gh release download simulator-input --pattern input.aes --dir "$RUNNER_TEMP"
+          node tools/ios-simulator/envelope.mjs open "$RUNNER_TEMP/input.aes" "$RUNNER_TEMP/input.tar.gz"
+          mkdir "$RUNNER_TEMP/input"
+          tar -xzf "$RUNNER_TEMP/input.tar.gz" -C "$RUNNER_TEMP/input"
+      - name: Build and run on an iPhone simulator
+        run: bash tools/ios-simulator/run.sh "$RUNNER_TEMP/input" "$RUNNER_TEMP/proof"
+      - name: Seal results and diagnostic logs
+        if: always()
+        env:
+          BUNDLE_KEY: ${{ secrets.SIMULATOR_BUNDLE_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -d "$RUNNER_TEMP/proof" ]]; then
+            tar -czf "$RUNNER_TEMP/result.tar.gz" -C "$RUNNER_TEMP/proof" .
+            node tools/ios-simulator/envelope.mjs seal "$RUNNER_TEMP/result.tar.gz" "$RUNNER_TEMP/result.aes"
+          fi
+      - name: Save encrypted evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: simulator-evidence
+          path: ${{ runner.temp }}/result.aes
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: warn
