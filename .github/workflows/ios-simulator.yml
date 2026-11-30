@@ -6,7 +6,7 @@ jobs:
   simulator:
     # Godot 4.7's distributed simulator archive contains x86_64 objects.
     runs-on: macos-15-intel
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -21,8 +21,18 @@ jobs:
           node tools/ios-simulator/envelope.mjs open "$RUNNER_TEMP/input.aes" "$RUNNER_TEMP/input.tar.gz"
           mkdir "$RUNNER_TEMP/input"
           tar -xzf "$RUNNER_TEMP/input.tar.gz" -C "$RUNNER_TEMP/input"
-      - name: Build and run on an iPhone simulator
-        run: bash tools/ios-simulator/run.sh "$RUNNER_TEMP/input" "$RUNNER_TEMP/proof"
+      - name: Export Xcode project
+        timeout-minutes: 6
+        run: bash tools/ios-simulator/run.sh export "$RUNNER_TEMP/input" "$RUNNER_TEMP/proof"
+      - name: Boot fresh iPhone simulator
+        timeout-minutes: 10
+        run: bash tools/ios-simulator/run.sh boot "$RUNNER_TEMP/input" "$RUNNER_TEMP/proof"
+      - name: Compile simulator app
+        timeout-minutes: 12
+        run: bash tools/ios-simulator/run.sh compile "$RUNNER_TEMP/input" "$RUNNER_TEMP/proof"
+      - name: Run and record gameplay checks
+        timeout-minutes: 6
+        run: bash tools/ios-simulator/run.sh play "$RUNNER_TEMP/input" "$RUNNER_TEMP/proof"
       - name: Seal results and diagnostic logs
         if: always()
         env:
