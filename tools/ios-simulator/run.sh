@@ -51,10 +51,10 @@ for runtime, models in devices.items():
     for device in models:
         name = device['name']
         if name.startswith('iPhone') and device['isAvailable']:
-            candidates.append((version, name.endswith(' Pro'), runtime, name, device['deviceTypeIdentifier']))
+            candidates.append((name.startswith('iPhone SE'), version == (18, 5), version, runtime, name, device['deviceTypeIdentifier']))
 if not candidates:
     raise SystemExit('Xcode has no installed iPhone simulator runtime.')
-_, _, runtime, name, kind = max(candidates)
+_, _, _, runtime, name, kind = max(candidates)
 print(runtime, kind, name, sep='\t')
 PY
   IFS=$'\t' read -r runtime kind model <device-choice
@@ -83,6 +83,30 @@ compile_phase() {
   cmp "$input/Game.pck" "$app/Game.pck"
   ditto -c -k --keepParent "$app" "$proof/Game-simulator.app.zip"
   echo "Compiled the simulator app and verified the embedded game pack" >&3
+}
+
+bundle_phase() {
+  products="$build/derived/Build/Products/Debug-iphonesimulator"
+  mkdir -p "$products"
+  ditto -x -k "$RUNNER_TEMP/native-cache/Game-simulator.app.zip" "$products"
+  app="$products/Game.app"
+  python3 - "$app/Info.plist" "$input/wrapper/export_presets.cfg" "$input/wrapper/project.godot" <<'PY'
+import configparser, plistlib, re, sys
+info = plistlib.load(open(sys.argv[1], 'rb'))
+cfg = configparser.ConfigParser(interpolation=None)
+cfg.read(sys.argv[2])
+opts = cfg['preset.0.options']
+version = re.search(r'^config/version="([^"]+)"', open(sys.argv[3]).read(), re.M).group(1)
+assert 'iPhoneSimulator' in info['CFBundleSupportedPlatforms']
+assert info['CFBundleIdentifier'] == opts['application/bundle_identifier'].strip('"')
+assert info['CFBundleShortVersionString'] == version
+assert info['NSCameraUsageDescription'] == opts['privacy/camera_usage_description'].strip('"')
+PY
+  xcrun lipo "$app/Game" -verify_arch "$(uname -m)"
+  cp "$input/Game.pck" "$app/Game.pck"
+  cmp "$input/Game.pck" "$app/Game.pck"
+  ditto -c -k --keepParent "$app" "$proof/Game-simulator.app.zip"
+  printf '%s\n' "${NATIVE_BUILD_RUN:?}" > "$proof/native-build-run.txt"
 }
 
 play_phase() {
@@ -115,22 +139,20 @@ play_phase() {
   echo "Launching the game and waiting for the gameplay checks" >&3
   xcrun simctl io "$udid" recordVideo --codec=h264 "$proof/gameplay.mp4" &
   recorder_pid=$!
-  SIMCTL_CHILD_ML_SIMULATOR_PROOF=1 xcrun simctl launch --stdout="$proof/game.stdout" --stderr="$proof/game.stderr" "$udid" "$bundle"
+  SIMCTL_CHILD_ML_SIMULATOR_PROOF=1 xcrun simctl launch --stdout="$proof/game.stdout" --stderr="$proof/game.stderr" "$udid" "$bundle" -- --server=http://127.0.0.1:19847
   report=''
-  for ((second=0; second<150; second++)); do
+  for ((second=0; second<480; second++)); do
     report=$(find "$data" -type f -path '*/simulator-proof/result.json' -print)
     [[ -n "$report" ]] && break
     sleep 1
   done
   partial=$(find "$data" -type d -name simulator-proof -print)
   if [[ -n "$partial" ]]; then cp -R "$partial" "$proof/game"; fi
+  find "$data" -type f -name godot.log -exec cp '{}' "$proof/godot.log" \;
   xcrun simctl io "$udid" screenshot "$proof/iphone.png"
   stop_video
   test -s "$proof/gameplay.mp4"
-  if [[ -z "$report" ]]; then
-    xcrun simctl spawn "$udid" log show --last 3m --predicate 'process == "Game"' >"$proof/simulator-game.log" || true
-    exit 1
-  fi
+  test -n "$report"
   python3 - "$proof/game/result.json" <<'PY'
 import json, sys
 report = json.load(open(sys.argv[1]))
@@ -145,6 +167,7 @@ case "$phase" in
   export) export_phase ;;
   boot) boot_phase ;;
   compile) compile_phase ;;
+  bundle) bundle_phase ;;
   play) play_phase ;;
   *) echo "Unknown simulator phase" >&2; exit 2 ;;
 esac

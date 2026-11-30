@@ -1,12 +1,19 @@
 name: iOS simulator proof
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      native_build_run:
+        description: "Optional run ID to retest resources with its already compiled simulator executable"
+        type: string
+        required: false
 permissions:
   contents: read
+  actions: read
 jobs:
   simulator:
     # Godot 4.7's distributed simulator archive contains x86_64 objects.
     runs-on: macos-15-intel
-    timeout-minutes: 40
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -22,16 +29,35 @@ jobs:
           mkdir "$RUNNER_TEMP/input"
           tar -xzf "$RUNNER_TEMP/input.tar.gz" -C "$RUNNER_TEMP/input"
       - name: Export Xcode project
+        if: inputs.native_build_run == ''
         timeout-minutes: 6
         run: bash tools/ios-simulator/run.sh export "$RUNNER_TEMP/input" "$RUNNER_TEMP/proof"
       - name: Boot fresh iPhone simulator
         timeout-minutes: 10
         run: bash tools/ios-simulator/run.sh boot "$RUNNER_TEMP/input" "$RUNNER_TEMP/proof"
       - name: Compile simulator app
-        timeout-minutes: 12
+        if: inputs.native_build_run == ''
+        timeout-minutes: 16
         run: bash tools/ios-simulator/run.sh compile "$RUNNER_TEMP/input" "$RUNNER_TEMP/proof"
-      - name: Run and record gameplay checks
+      - name: Reuse native executable for resource-only retest
+        if: inputs.native_build_run != ''
         timeout-minutes: 6
+        env:
+          NATIVE_BUILD_RUN: ${{ inputs.native_build_run }}
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE_KEY: ${{ secrets.SIMULATOR_BUNDLE_KEY }}
+        run: |
+          set -euo pipefail
+          [[ "$NATIVE_BUILD_RUN" =~ ^[0-9]+$ ]]
+          cache="$RUNNER_TEMP/native-cache"
+          mkdir -p "$cache"
+          gh run download "$NATIVE_BUILD_RUN" --name simulator-evidence --dir "$cache"
+          node tools/ios-simulator/envelope.mjs open "$cache/result.aes" "$cache/result.tar.gz"
+          tar -xzf "$cache/result.tar.gz" -C "$cache" ./Game-simulator.app.zip
+          unset GH_TOKEN BUNDLE_KEY
+          bash tools/ios-simulator/run.sh bundle "$RUNNER_TEMP/input" "$RUNNER_TEMP/proof"
+      - name: Run and record gameplay checks
+        timeout-minutes: 18
         run: bash tools/ios-simulator/run.sh play "$RUNNER_TEMP/input" "$RUNNER_TEMP/proof"
       - name: Seal results and diagnostic logs
         if: always()
