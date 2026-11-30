@@ -30,9 +30,30 @@ export_phase() {
   "$godot" --version
   xcodebuild -version
   "$godot" --headless --path "$input/wrapper" --import
-  "$godot" --headless --path "$input/wrapper" --export-debug 'iOS Simulator' "$build/xcode/Game.ipa"
+  if [[ "${APPLE_BUILD_TARGET:-simulator}" == iphone ]]; then
+    "$godot" --headless --path "$input/wrapper" --export-release 'iPhone Device' "$build/xcode/Game.ipa"
+  else
+    "$godot" --headless --path "$input/wrapper" --export-debug 'iOS Simulator' "$build/xcode/Game.ipa"
+  fi
   test -s "$build/xcode/Game.pck"
   cp "$input/Game.pck" "$build/xcode/Game.pck"
+}
+
+device_phase() {
+  xcodebuild -project xcode/Game.xcodeproj -scheme Game -configuration Release -sdk iphoneos \
+    -destination 'generic/platform=iOS' -derivedDataPath "$build/derived-device" ARCHS=arm64 \
+    CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= build
+  app="$build/derived-device/Build/Products/Release-iphoneos/Game.app"
+  executable=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Info.plist")
+  xcrun lipo "$app/$executable" -verify_arch arm64
+  test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleSupportedPlatforms:0' "$app/Info.plist")" = iPhoneOS
+  cmp "$input/Game.pck" "$app/Game.pck"
+  xcrun vtool -show-build "$app/$executable" >"$proof/device-platform.txt"
+  mkdir -p "$build/device-package/Payload"
+  ditto "$app" "$build/device-package/Payload/Game.app"
+  (cd "$build/device-package" && /usr/bin/zip -q -r -y "$proof/Device.ipa" Payload)
+  unzip -tq "$proof/Device.ipa"
+  echo "Device IPA compiled and packaged for local signing" >&3
 }
 
 boot_phase() {
@@ -168,6 +189,7 @@ case "$phase" in
   boot) boot_phase ;;
   compile) compile_phase ;;
   bundle) bundle_phase ;;
+  device) device_phase ;;
   play) play_phase ;;
   *) echo "Unknown simulator phase" >&2; exit 2 ;;
 esac

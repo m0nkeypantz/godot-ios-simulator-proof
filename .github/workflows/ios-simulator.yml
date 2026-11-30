@@ -2,6 +2,13 @@ name: iOS simulator proof
 on:
   workflow_dispatch:
     inputs:
+      target:
+        description: "Build for the simulator or package an unsigned IPA for a real iPhone"
+        type: choice
+        default: simulator
+        options:
+          - simulator
+          - iphone
       native_build_run:
         description: "Optional run ID to retest resources with its already compiled simulator executable"
         type: string
@@ -11,8 +18,11 @@ permissions:
   actions: read
 jobs:
   simulator:
-    # Godot 4.7's distributed simulator archive contains x86_64 objects.
-    runs-on: macos-15-intel
+    # Godot 4.7 ships x86_64 simulator objects and a separate arm64 device library.
+    name: ${{ inputs.target == 'iphone' && 'Physical iPhone package' || 'iPhone simulator proof' }}
+    runs-on: ${{ inputs.target == 'iphone' && 'macos-15' || 'macos-15-intel' }}
+    env:
+      APPLE_BUILD_TARGET: ${{ inputs.target || 'simulator' }}
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -22,25 +32,27 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BUNDLE_KEY: ${{ secrets.SIMULATOR_BUNDLE_KEY }}
+          INPUT_ASSET: ${{ inputs.target == 'iphone' && 'device-input.aes' || 'input.aes' }}
         run: |
           set -euo pipefail
-          gh release download simulator-input --pattern input.aes --dir "$RUNNER_TEMP"
-          node tools/ios-simulator/envelope.mjs open "$RUNNER_TEMP/input.aes" "$RUNNER_TEMP/input.tar.gz"
+          gh release download simulator-input --pattern "$INPUT_ASSET" --dir "$RUNNER_TEMP"
+          node tools/ios-simulator/envelope.mjs open "$RUNNER_TEMP/$INPUT_ASSET" "$RUNNER_TEMP/input.tar.gz"
           mkdir "$RUNNER_TEMP/input"
           tar -xzf "$RUNNER_TEMP/input.tar.gz" -C "$RUNNER_TEMP/input"
       - name: Export Xcode project
-        if: inputs.native_build_run == ''
+        if: inputs.target == 'iphone' || inputs.native_build_run == ''
         timeout-minutes: 6
         run: bash tools/ios-simulator/run.sh export "$RUNNER_TEMP/input" "$RUNNER_TEMP/proof"
       - name: Boot fresh iPhone simulator
+        if: inputs.target != 'iphone'
         timeout-minutes: 10
         run: bash tools/ios-simulator/run.sh boot "$RUNNER_TEMP/input" "$RUNNER_TEMP/proof"
       - name: Compile simulator app
-        if: inputs.native_build_run == ''
+        if: inputs.target != 'iphone' && inputs.native_build_run == ''
         timeout-minutes: 16
         run: bash tools/ios-simulator/run.sh compile "$RUNNER_TEMP/input" "$RUNNER_TEMP/proof"
       - name: Reuse native executable for resource-only retest
-        if: inputs.native_build_run != ''
+        if: inputs.target != 'iphone' && inputs.native_build_run != ''
         timeout-minutes: 6
         env:
           NATIVE_BUILD_RUN: ${{ inputs.native_build_run }}
@@ -57,8 +69,13 @@ jobs:
           unset GH_TOKEN BUNDLE_KEY
           bash tools/ios-simulator/run.sh bundle "$RUNNER_TEMP/input" "$RUNNER_TEMP/proof"
       - name: Run and record gameplay checks
+        if: inputs.target != 'iphone'
         timeout-minutes: 18
         run: bash tools/ios-simulator/run.sh play "$RUNNER_TEMP/input" "$RUNNER_TEMP/proof"
+      - name: Compile and package arm64 device app
+        if: inputs.target == 'iphone'
+        timeout-minutes: 20
+        run: bash tools/ios-simulator/run.sh device "$RUNNER_TEMP/input" "$RUNNER_TEMP/proof"
       - name: Seal results and diagnostic logs
         if: always()
         env:
@@ -73,7 +90,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: simulator-evidence
+          name: ${{ inputs.target == 'iphone' && 'iphone-device-package' || 'simulator-evidence' }}
           path: ${{ runner.temp }}/result.aes
           retention-days: 1
           compression-level: 0
