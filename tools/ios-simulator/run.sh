@@ -21,6 +21,9 @@ template_dir="$HOME/Library/Application Support/Godot/export_templates/4.7.stabl
 mkdir -p "$template_dir" xcode
 unzip -p templates.tpz templates/ios.zip >"$template_dir/ios.zip"
 godot="$build/editor/Godot.app/Contents/MacOS/Godot"
+if [[ -d /Applications/Xcode_26.2.app/Contents/Developer ]]; then
+  export DEVELOPER_DIR=/Applications/Xcode_26.2.app/Contents/Developer
+fi
 "$godot" --version
 xcodebuild -version
 "$godot" --headless --path "$input/wrapper" --import
@@ -30,15 +33,24 @@ cp "$input/Game.pck" "$build/xcode/Game.pck"
 
 echo "Building the simulator app" >&3
 xcrun simctl list devices available -j > devices.json
-python3 - <<'PY' > device-choice
-import json, re
+python3 - "$(xcrun --sdk iphonesimulator --show-sdk-version)" <<'PY' > device-choice
+import json, re, sys
+sdk = tuple(map(int, sys.argv[1].split('.')[:2]))
 devices = json.load(open('devices.json'))['devices']
-candidates = [(tuple(map(int, re.findall(r'\d+', runtime.split('iOS-')[-1]))), runtime, device['name'], device['deviceTypeIdentifier'])
-              for runtime, models in devices.items() if '.iOS-' in runtime
-              for device in models if device['name'].startswith('iPhone') and device['isAvailable']]
+candidates = []
+for runtime, models in devices.items():
+    if '.iOS-' not in runtime:
+        continue
+    version = tuple(map(int, re.findall(r'\d+', runtime.split('iOS-')[-1])[:2]))
+    if version > sdk:
+        continue
+    for device in models:
+        name = device['name']
+        if name.startswith('iPhone') and device['isAvailable']:
+            candidates.append((version, name.endswith(' Pro'), runtime, name, device['deviceTypeIdentifier']))
 if not candidates:
     raise SystemExit('Xcode has no installed iPhone simulator runtime.')
-_, runtime, name, kind = max(candidates)
+_, _, runtime, name, kind = max(candidates)
 print(runtime, kind, name, sep='\t')
 PY
 IFS=$'\t' read -r runtime kind model <device-choice
