@@ -4,7 +4,8 @@ permissions:
   contents: read
 jobs:
   simulator:
-    runs-on: macos-15
+    # Godot 4.7's distributed simulator archive contains x86_64 objects.
+    runs-on: macos-15-intel
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

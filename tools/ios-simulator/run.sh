@@ -32,6 +32,10 @@ test -s "$build/xcode/Game.pck"
 cp "$input/Game.pck" "$build/xcode/Game.pck"
 
 echo "Building the simulator app" >&3
+# The 4.7 XCFramework metadata also lists arm64 for Simulator, but its actual library is x86_64.
+sim_arch=$(uname -m)
+sim_lib=$(find "$build/xcode" -path '*simulator/libgodot.a' -type f -print)
+xcrun lipo -verify_arch "$sim_arch" "$sim_lib"
 xcrun simctl list devices available -j > devices.json
 python3 - "$(xcrun --sdk iphonesimulator --show-sdk-version)" <<'PY' > device-choice
 import json, re, sys
@@ -66,7 +70,8 @@ cleanup() {
 trap cleanup EXIT
 xcrun simctl bootstatus "$udid" -b
 xcodebuild -project xcode/Game.xcodeproj -scheme Game -configuration Debug -sdk iphonesimulator \
-  -destination "id=$udid" -derivedDataPath "$build/derived" CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM= build
+  -destination "id=$udid" -derivedDataPath "$build/derived" ARCHS="$sim_arch" VALID_ARCHS="$sim_arch" \
+  ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM= build
 app="$build/derived/Build/Products/Debug-iphonesimulator/Game.app"
 bundle=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
 test -n "$bundle"
