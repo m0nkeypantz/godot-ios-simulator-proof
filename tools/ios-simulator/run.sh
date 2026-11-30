@@ -37,6 +37,29 @@ export_phase() {
   fi
   test -s "$build/xcode/Game.pck"
   cp "$input/Game.pck" "$build/xcode/Game.pck"
+  # Verify both launch images in the exported native asset catalog against the preset.
+  python3 - "$input/wrapper" "$build/xcode" <<'PY'
+import configparser, json, pathlib, subprocess, sys, tempfile
+wrapper, xcode = map(pathlib.Path, sys.argv[1:])
+preset = configparser.ConfigParser(interpolation=None)
+preset.read(wrapper / 'export_presets.cfg')
+for density in ('2x', '3x'):
+    key = 'storyboard/custom_image@' + density
+    value = preset['preset.0.options'].get(key, '""')
+    resource = json.loads(value)
+    if not resource:
+        continue
+    assert resource.startswith('res://')
+    expected = wrapper / resource[6:]
+    exported, = xcode.glob('*/Images.xcassets/SplashImage.imageset/splash@' + density + '.png')
+    with tempfile.TemporaryDirectory() as temp:
+        bitmaps = []
+        for source in (expected, exported):
+            target = pathlib.Path(temp) / (str(len(bitmaps)) + '.bmp')
+            subprocess.run(['sips', '-s', 'format', 'bmp', str(source), '--out', str(target)], check=True, stdout=subprocess.DEVNULL)
+            bitmaps.append(target.read_bytes())
+        assert bitmaps[0] == bitmaps[1], 'Native launch image differs from preset at ' + density
+PY
 }
 
 device_phase() {
@@ -49,6 +72,7 @@ device_phase() {
   test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleSupportedPlatforms:0' "$app/Info.plist")" = iPhoneOS
   cmp "$input/Game.pck" "$app/Game.pck"
   xcrun vtool -show-build "$app/$executable" >"$proof/device-platform.txt"
+  xcrun --sdk iphoneos assetutil --info "$app/Assets.car" >"$proof/device-assets.json"
   mkdir -p "$build/device-package/Payload"
   ditto "$app" "$build/device-package/Payload/Game.app"
   (cd "$build/device-package" && /usr/bin/zip -q -r -y "$proof/Device.ipa" Payload)
@@ -59,7 +83,7 @@ device_phase() {
 boot_phase() {
   xcrun simctl list devices available -j > devices.json
   python3 - "$(xcrun --sdk iphonesimulator --show-sdk-version)" <<'PY' > device-choice
-import json, re, sys
+import json, os, re, sys
 sdk = tuple(map(int, sys.argv[1].split('.')[:2]))
 devices = json.load(open('devices.json'))['devices']
 candidates = []
@@ -72,6 +96,8 @@ for runtime, models in devices.items():
     for device in models:
         name = device['name']
         if name.startswith('iPhone') and device['isAvailable']:
+            if os.environ.get('NOTCHED_LAYOUT') == '1' and not re.fullmatch(r'iPhone (?:1[4-9]|[2-9][0-9]) Pro', name):
+                continue
             candidates.append((name.startswith('iPhone SE'), version == (18, 5), version, runtime, name, device['deviceTypeIdentifier']))
 if not candidates:
     raise SystemExit('Xcode has no installed iPhone simulator runtime.')
@@ -160,7 +186,7 @@ play_phase() {
   echo "Launching the game and waiting for the gameplay checks" >&3
   xcrun simctl io "$udid" recordVideo --codec=h264 "$proof/gameplay.mp4" &
   recorder_pid=$!
-  SIMCTL_CHILD_ML_SIMULATOR_PROOF=1 xcrun simctl launch --stdout="$proof/game.stdout" --stderr="$proof/game.stderr" "$udid" "$bundle" -- --server=http://127.0.0.1:19847
+  SIMCTL_CHILD_ML_SIMULATOR_PROOF=1 SIMCTL_CHILD_ML_NOTCHED_LAYOUT="${NOTCHED_LAYOUT:-0}" xcrun simctl launch --stdout="$proof/game.stdout" --stderr="$proof/game.stderr" "$udid" "$bundle" -- --server=http://127.0.0.1:19847
   report=''
   for ((second=0; second<600; second++)); do
     report=$(find "$data" -type f -path '*/simulator-proof/result.json' -print)

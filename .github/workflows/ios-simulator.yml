@@ -13,6 +13,10 @@ on:
         description: "Optional run ID to retest resources with its already compiled simulator executable"
         type: string
         required: false
+      notched_layout:
+        description: "Check safe-area layout on a Dynamic Island simulator"
+        type: boolean
+        default: false
 permissions:
   contents: read
   actions: read
@@ -23,6 +27,7 @@ jobs:
     runs-on: ${{ inputs.target == 'iphone' && 'macos-15' || 'macos-15-intel' }}
     env:
       APPLE_BUILD_TARGET: ${{ inputs.target || 'simulator' }}
+      NOTCHED_LAYOUT: ${{ inputs.notched_layout && '1' || '0' }}
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
