@@ -141,7 +141,7 @@ play_phase() {
   recorder_pid=$!
   SIMCTL_CHILD_ML_SIMULATOR_PROOF=1 xcrun simctl launch --stdout="$proof/game.stdout" --stderr="$proof/game.stderr" "$udid" "$bundle" -- --server=http://127.0.0.1:19847
   report=''
-  for ((second=0; second<480; second++)); do
+  for ((second=0; second<600; second++)); do
     report=$(find "$data" -type f -path '*/simulator-proof/result.json' -print)
     [[ -n "$report" ]] && break
     sleep 1
