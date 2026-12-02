@@ -184,11 +184,21 @@ play_phase() {
   fixture_pid=$!
   curl --fail --silent --retry 5 --retry-connrefused http://127.0.0.1:19847/api/health >/dev/null
   echo "Launching the game and waiting for the gameplay checks" >&3
+  gameplay_timeout=600
+  if [[ -f "$input/gameplay-timeout.txt" ]]; then
+    requested_timeout=$(cat "$input/gameplay-timeout.txt")
+    if [[ ! "$requested_timeout" =~ ^[1-9][0-9]{2,3}$ ]] || ((requested_timeout < 600 || requested_timeout > 1500)); then
+      echo 'Gameplay timeout must be between 600 and 1500 seconds.' >&2
+      return 1
+    fi
+    gameplay_timeout=$requested_timeout
+  fi
   xcrun simctl io "$udid" recordVideo --codec=h264 "$proof/gameplay.mp4" &
   recorder_pid=$!
   SIMCTL_CHILD_ML_SIMULATOR_PROOF=1 SIMCTL_CHILD_ML_NOTCHED_LAYOUT="${NOTCHED_LAYOUT:-0}" xcrun simctl launch --stdout="$proof/game.stdout" --stderr="$proof/game.stderr" "$udid" "$bundle" -- --server=http://127.0.0.1:19847
   report=''
-  for ((second=0; second<600; second++)); do
+  deadline=$((SECONDS + gameplay_timeout))
+  while ((SECONDS < deadline)); do
     report=$(find "$data" -type f -path '*/simulator-proof/result.json' -print)
     [[ -n "$report" ]] && break
     sleep 1

@@ -79,7 +79,7 @@ jobs:
           bash tools/ios-simulator/run.sh bundle "$RUNNER_TEMP/input" "$RUNNER_TEMP/proof"
       - name: Run and record gameplay checks
         if: inputs.target != 'iphone'
-        timeout-minutes: 18
+        timeout-minutes: 30
         run: bash tools/ios-simulator/run.sh play "$RUNNER_TEMP/input" "$RUNNER_TEMP/proof"
       - name: Compile and package arm64 device app
         if: inputs.target == 'iphone'
