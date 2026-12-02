@@ -187,6 +187,7 @@ play_phase() {
   gameplay_timeout=600
   if [[ -f "$input/gameplay-timeout.txt" ]]; then
     requested_timeout=$(cat "$input/gameplay-timeout.txt")
+    requested_timeout=${requested_timeout%$'\r'}
     if [[ ! "$requested_timeout" =~ ^[1-9][0-9]{2,3}$ ]] || ((requested_timeout < 600 || requested_timeout > 1500)); then
       echo 'Gameplay timeout must be between 600 and 1500 seconds.' >&2
       return 1
