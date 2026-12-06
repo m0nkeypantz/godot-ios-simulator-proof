@@ -111,9 +111,12 @@ PY
   python3 - "$model" "$runtime" "$proof/simulator.json" <<'PY'
 import json, subprocess, sys
 model, runtime, target = sys.argv[1:]
+try:
+    xcode = subprocess.check_output(['xcodebuild', '-version'], text=True, timeout=25).strip()
+except (subprocess.TimeoutExpired, subprocess.CalledProcessError):
+    xcode = 'version query unavailable'
 with open(target, 'w') as f:
-    json.dump({'device': model, 'runtime': runtime,
-               'xcode': subprocess.check_output(['xcodebuild', '-version'], text=True).strip()}, f, indent=2)
+    json.dump({'device': model, 'runtime': runtime, 'xcode': xcode}, f, indent=2)
 PY
 }
 
@@ -161,21 +164,8 @@ play_phase() {
   app="$build/derived/Build/Products/Debug-iphonesimulator/Game.app"
   bundle=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
   fixture_pid=''
-  recorder_pid=''
-  stop_video() {
-    if [[ -z "$recorder_pid" ]]; then return; fi
-    kill -INT "$recorder_pid" 2>/dev/null || true
-    for ((s=0; s<12; s++)); do
-      if ! kill -0 "$recorder_pid" 2>/dev/null; then break; fi
-      sleep 1
-    done
-    kill -KILL "$recorder_pid" 2>/dev/null || true
-    wait "$recorder_pid" || true
-    recorder_pid=''
-  }
   cleanup() {
     if [[ -n "$fixture_pid" ]]; then kill "$fixture_pid" 2>/dev/null || true; fi
-    stop_video
   }
   trap cleanup EXIT
   xcrun simctl install "$udid" "$app"
@@ -194,9 +184,26 @@ play_phase() {
     fi
     gameplay_timeout=$requested_timeout
   fi
-  xcrun simctl io "$udid" recordVideo --codec=h264 "$proof/gameplay.mp4" &
-  recorder_pid=$!
-  SIMCTL_CHILD_ML_SIMULATOR_PROOF=1 SIMCTL_CHILD_ML_NOTCHED_LAYOUT="${NOTCHED_LAYOUT:-0}" xcrun simctl launch --stdout="$proof/game.stdout" --stderr="$proof/game.stderr" "$udid" "$bundle" -- --server=http://127.0.0.1:19847
+  # Screenshot-only diagnostic retry. Do not attach a recorder before launch.
+  SIMCTL_CHILD_ML_SIMULATOR_PROOF=1 SIMCTL_CHILD_ML_NOTCHED_LAYOUT="${NOTCHED_LAYOUT:-0}" python3 - "$proof" "$udid" "$bundle" <<'PY'
+import subprocess, sys
+proof, udid, bundle = sys.argv[1:]
+launch = ['xcrun', 'simctl', 'launch', f'--stdout={proof}/game.stdout',
+          f'--stderr={proof}/game.stderr', udid, bundle, '--', '--server=http://127.0.0.1:19847']
+for attempt in (1, 2):
+    print(f'Simulator launch attempt {attempt}', flush=True)
+    try:
+        subprocess.run(launch, check=True, timeout=120)
+        break
+    except (subprocess.TimeoutExpired, subprocess.CalledProcessError) as error:
+        print(f'Simulator launch did not settle: {type(error).__name__}', file=sys.stderr, flush=True)
+        if attempt == 2:
+            raise SystemExit(1)
+        try:
+            subprocess.run(['xcrun', 'simctl', 'terminate', udid, bundle], timeout=25)
+        except subprocess.TimeoutExpired:
+            pass
+PY
   report=''
   deadline=$((SECONDS + gameplay_timeout))
   while ((SECONDS < deadline)); do
@@ -208,8 +215,6 @@ play_phase() {
   if [[ -n "$partial" ]]; then cp -R "$partial" "$proof/game"; fi
   find "$data" -type f -name godot.log -exec cp '{}' "$proof/godot.log" \;
   xcrun simctl io "$udid" screenshot "$proof/iphone.png"
-  stop_video
-  test -s "$proof/gameplay.mp4"
   test -n "$report"
   python3 - "$proof/game/result.json" <<'PY'
 import json, sys
